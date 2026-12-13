@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.arloor.display-recover</string>
+<key>CFBundleName</key><string>DisplayRecover</string>
+<key>CFBundleDisplayName</key><string>KVM 黑屏恢复工具</string>
+<key>CFBundleExecutable</key><string>display-recover</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
