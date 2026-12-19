@@ -2,15 +2,15 @@
 
 Mac mini 经 Dell U2725QE 的 KVM 从 Windows 切回来，键盘已经能用，屏幕却提示「雷电无信号」？等键盘接回 Mac，按一次 **Ctrl + Win + Shift + B**，让 macOS 重新设置视频输出。
 
-这是一个手动触发的 macOS 后台工具。**每按一次，只在固定 120 Hz 和固定 60 Hz 之间切换一次**，保持 3840 × 2160 输出和 1920 × 1080 HiDPI。不会自动切回，不重启 GPU 驱动，也不通过 DDC/CI 控制显示器。切换时可能短暂闪黑。
+这是一个手动触发的 macOS 后台工具。**每按一次，先切到固定 60 Hz，间隔 0.5 秒后再切到固定 120 Hz，最终停在固定 120 Hz**，保持 3840 × 2160 输出和 1920 × 1080 HiDPI。不会自动触发，不重启 GPU 驱动，也不通过 DDC/CI 控制显示器。切换过程中可能短暂闪黑。
 
 | 按键前 | 按一次后 |
 | --- | --- |
-| 固定 120 Hz | 固定 60 Hz，停在此档 |
-| 固定 60 Hz | 固定 120 Hz，停在此档 |
+| 固定 120 Hz | 固定 60 Hz，间隔 0.5 秒后回到固定 120 Hz |
+| 固定 60 Hz | 先写入 60 Hz，间隔 0.5 秒后切到固定 120 Hz |
 | 可变 48–120 Hz 或未知模式 | 不切换，提示检查设置 |
 
-想切回原刷新率，松开按键，距上次按下至少 **5 秒**后再按一次。两组 macOS 快捷键 `⌃⌘⇧B` 和 `⌃⌥⇧B` 均可用，兼容 Win / Alt 互换的外接键盘。首次启动允许通知后，系统横幅会显示「KVM 黑屏恢复工具」、回读确认的刷新率及再次切换的按键。拒绝通知不影响切换。
+距上次按下至少 **5 秒**后可再次执行恢复。两组 macOS 快捷键 `⌃⌘⇧B` 和 `⌃⌥⇧B` 均可用，兼容 Win / Alt 互换的外接键盘。首次启动允许通知后，系统横幅会显示「KVM 黑屏恢复工具」、回读确认的刷新率及再次恢复的按键。拒绝通知不影响切换。
 
 ## 适用范围
 
@@ -31,7 +31,7 @@ cd DisplayRecover
 ./build/DisplayRecover.app/Contents/MacOS/display-recover --dry-run
 ```
 
-构建脚本会运行模式选择测试、生成 `.app` 并在本机 ad-hoc 签名。`--dry-run` 只枚举模式，不注册快捷键、不申请通知、不更改显示设置。`current` 与 `peer` 应分别是 60 和 120 Hz（任意方向）。有 `skip` 时先检查显示器、缩放和固定刷新率，不要直接照抄别人的模式编号。
+构建脚本会运行模式选择测试、生成 `.app` 并在本机 ad-hoc 签名。`--dry-run` 只枚举模式，不注册快捷键、不申请通知、不更改显示设置。`recover 60=... then 120=...` 应分别指向固定的 60 和 120 Hz 模式。有 `skip` 时先检查显示器、缩放和固定刷新率，不要直接照抄别人的模式编号。
 
 **首次安装并登录自启**（在图形会话中执行，不要用 sudo）：
 
@@ -48,9 +48,9 @@ launchctl print "gui/$(id -u)/local.arloor.display-recover"
 tail -n 30 "$HOME/Library/Logs/DisplayRecover/events.log"
 ```
 
-- 没有 `request`：检查 `register` 结果、键盘连接及修饰键映射。`skip busy/cooldown` 表示按得太快。
-- `submit result=0`：系统接受了请求。`mode_verified`：系统回读匹配目标。**这两个结果都不证明屏幕已经亮起**。若仍无信号，可尝试手动重新选择输入源或关闭再打开显示器。
-- `unsupported`、`noPeer`、`ambiguous`、`reverseMismatch`：规格不符合或配对不唯一，程序拒绝写入。通知未出现时检查系统通知权限和专注模式。
+- 没有 `request`：检查 `register` 结果、键盘连接及修饰键映射。`skip busy/cooldown` 表示按得太快或上一次恢复尚未完成。
+- `submit_60 result=0`、`submit_120 result=0`：系统分别接受了两次请求，日志里的 `elapsedMs` 可核对两段间隔。`mode_verified`：系统回读匹配最终的固定 120 Hz。**这些结果都不证明屏幕已经亮起**。若仍无信号，可尝试手动重新选择输入源或关闭再打开显示器。
+- `unsupported`、`noPeer`、`ambiguous`、`reverseMismatch`：规格不符合或配对不唯一，程序拒绝写入。`stuck_at_60` 表示最终回读仍停在 60 Hz，`abort display_lost` 表示第二阶段前显示器已掉线。通知未出现时检查系统通知权限和专注模式。
 
 停用并移除自启：
 
@@ -62,6 +62,6 @@ launchctl bootout "gui/$(id -u)/local.arloor.display-recover"
 
 ## 代码索引
 
-- `Manual.swift`：全局快捷键、目标屏检查、一次模式提交与只读回查。
+- `Manual.swift`：全局快捷键、目标屏检查、60 → 120 Hz 两段模式提交与只读回查。
 - `ModePair.swift` / `ModePairTests.swift`：固定档动态匹配、歧义拒绝及测试。
 - `Notifications.swift`：原生通知与授权。仅记录工具自身事件到本机，不采集普通按键，不常驻监控 USB 或内核日志。

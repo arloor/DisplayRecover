@@ -24,8 +24,8 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
             logLine("notification \(title) \(error?.localizedDescription ?? "submitted")")
         }
     }
-    func switched(to rate: Int) {
-        post("已切换到 \(rate) Hz", "再按 Ctrl + Win + Shift + B 切回 \(rate == 60 ? 120 : 60) Hz（间隔 5 秒）。")
+    func recovered() {
+        post("已恢复到 120 Hz", "已依次切换到 60 Hz、120 Hz。再按 Ctrl + Win + Shift + B 可重新恢复（间隔 5 秒）。")
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

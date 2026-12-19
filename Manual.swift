@@ -46,8 +46,9 @@ func target() throws -> CGDirectDisplayID {
 
 struct Selection {
     let display: CGDirectDisplayID
-    let original, peer: ModeSpec
-    let mode: CGDisplayMode
+    let original: ModeSpec
+    let hz60: ModeSpec, hz120: ModeSpec
+    let mode60: CGDisplayMode, mode120: CGDisplayMode
 }
 func scan(_ report: (String) -> Void) throws -> Selection {
     let id = try target()
@@ -58,15 +59,21 @@ func scan(_ report: (String) -> Void) throws -> Selection {
     let specs = modes.map(ModeSpec.init)
     report("current=[\(original)] count=\(modes.count) supported=\(specs.filter { $0.fixedRate != nil }.map(\.id)) rule=unique-fixed-60-120")
     let peer = try selectPeer(current:original, modes:specs)
-    guard let mode = modes.first(where: { $0.ioDisplayModeID == peer.id }) else { throw DisplayError.missingMode }
-    report("peer=[\(peer)] reverse=\(original.id)")
-    return Selection(display:id, original:original, peer:peer, mode:mode)
+    guard let currentMode = modes.first(where: { $0.ioDisplayModeID == original.id }),
+          let peerMode = modes.first(where: { $0.ioDisplayModeID == peer.id }) else { throw DisplayError.missingMode }
+    let is60 = original.fixedRate == 60
+    let s = Selection(display:id, original:original,
+                      hz60:is60 ? original : peer, hz120:is60 ? peer : original,
+                      mode60:is60 ? currentMode : peerMode, mode120:is60 ? peerMode : currentMode)
+    report("recover 60=[\(s.hz60)] then 120=[\(s.hz120)] gapMs=\(Int(recoverGap * 1000))")
+    return s
 }
 
 // Carbon and readback callbacks run on the main thread. Only recover() writes.
 private var busy = false
 private var lastPress = -100.0
 private var serial = 0
+let recoverGap: TimeInterval = 0.5
 private func recover(_ key: UInt32) {
     let started = ProcessInfo.processInfo.systemUptime
     serial += 1
@@ -82,28 +89,48 @@ private func recover(_ key: UInt32) {
         let s = try scan(report)
         guard try target() == s.display, let before = CGDisplayCopyDisplayMode(s.display),
               ModeSpec(before) == s.original else { throw DisplayError.changed }
-        let status = CGDisplaySetDisplayMode(s.display, s.mode, nil)
-        report("submit result=\(status.rawValue)")
-        guard status == .success else {
+        func submit(_ tag: String, _ mode: CGDisplayMode) -> Bool {
+            let status = CGDisplaySetDisplayMode(s.display, mode, nil)
+            report("submit_\(tag) result=\(status.rawValue)")
+            return status == .success
+        }
+        guard submit("60", s.mode60) else {
             busy = false
-            Notices.shared.post("切换失败", "系统未接受显示模式，请检查显示器连接。")
+            Notices.shared.post("切换失败", "系统未接受 60 Hz 模式，请检查显示器连接。")
             return
         }
-        func verify(final: Bool) {
-            let actual = (try? target()) == s.display ? CGDisplayCopyDisplayMode(s.display).map(ModeSpec.init) : nil
-            if actual == s.peer, let rate = actual?.fixedRate {
-                Notices.shared.switched(to: rate)
-                report("mode_verified \(s.peer)")
-            } else if !final {
-                DispatchQueue.main.asyncAfter(deadline:.now()+1.5) { verify(final:true) }
+        DispatchQueue.main.asyncAfter(deadline:.now() + recoverGap) {
+            guard (try? target()) == s.display else {
+                report("abort display_lost")
+                busy = false
+                Notices.shared.post("恢复中断", "显示器不再在线或未激活，请检查连接后重试。")
                 return
-            } else if let m = actual {
-                report("\(m == s.original ? "mode_unchanged" : "unexpected_mode") \(m)")
-            } else { report("display_lost") }
-            if actual != s.peer { Notices.shared.post("未确认刷新率", "请在系统设置的显示器页面检查当前刷新率。") }
-            busy = false
+            }
+            let mid = CGDisplayCopyDisplayMode(s.display).map(ModeSpec.init)
+            report("before_120=[\(mid.map { "\($0)" } ?? "nil")]")
+            guard submit("120", s.mode120) else {
+                busy = false
+                Notices.shared.post("切换失败", "系统未接受 120 Hz 模式，请检查显示器连接。")
+                return
+            }
+            func verify(final: Bool) {
+                let actual = (try? target()) == s.display ? CGDisplayCopyDisplayMode(s.display).map(ModeSpec.init) : nil
+                if actual == s.hz120, let rate = actual?.fixedRate {
+                    Notices.shared.recovered()
+                    report("mode_verified \(s.hz120) rate=\(rate)")
+                    busy = false
+                } else if !final {
+                    DispatchQueue.main.asyncAfter(deadline:.now() + 1.5) { verify(final:true) }
+                } else {
+                    if let m = actual {
+                        report("\(m == s.hz60 ? "stuck_at_60" : "unexpected_mode") \(m)")
+                    } else { report("display_lost") }
+                    Notices.shared.post("未确认刷新率", "请在系统设置的显示器页面检查当前刷新率。")
+                    busy = false
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now() + 0.5) { verify(final:false) }
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { verify(final:false) }
     } catch {
         report("skip \(error)"); busy = false
         Notices.shared.post("未切换", "请确认仅连接 U2725QE，并选择 1920×1080 HiDPI、固定 60 或 120 Hz。")
@@ -156,7 +183,7 @@ private func handle(_ event: EventRef?) -> OSStatus {
             if result == noErr { registered += 1 }
         }
         guard registered > 0 else { logQueue.sync {}; exit(1) }
-        logLine("ready pid=\(getpid()) manual fixed 60/120 Hz")
+        logLine("ready pid=\(getpid()) manual recover fixed 60→120 Hz gap=\(Int(recoverGap * 1000))ms")
         withExtendedLifetime(refs) { app.run() }
     }
 }
